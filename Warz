@@ -1,193 +1,263 @@
--- StarterPlayerScripts -> ESPController (LocalScript) [Fixed Bounding Box & GuiInset]
+-- ============================================================
+--  WarZ สยาม | 2K HUB v1.2 (Fixed BoundingBox ESP / No Extra UI)
+-- ============================================================
+if getgenv().WZHub then pcall(function() getgenv().WZHub.Stop() end) end
 
 local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local Workspace = game:GetService("Workspace")
+local LP = Players.LocalPlayer
 
-local LocalPlayer = Players.LocalPlayer
-local Camera = Workspace.CurrentCamera
-local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local Hub = {Running = true, Flags = {}, Conns = {}, ESP = {}, Hooked = {}, Admins = {}, Restore = {}}
+getgenv().WZHub = Hub
 
-local Config = {
-	Enabled = true,
-	ShowBox = true,
-	ShowHealth = true,
-	ShowDistance = true,
-	TeamCheck = false,
-	MaxDistance = 1000,
-	BoxColor = Color3.fromRGB(255, 65, 65),
-}
+local F = Hub.Flags
+F.Range = 1000
+F.FPS = 30
+F.LowPower = false
+F.ESP = true
+F.Players = true
+F.Zombies = true
+F.Box = true
+F.Health = true
+F.Name = true
+F.Distance = true
+F.AdminAlert = true
+F.AntiReport = true
+F.AntiKick = true
+F.AntiAFK = true
+F.NoSpread = false
+F.NoRecoil = false
 
-local ESPObjects = {}
+-- ================= UI =================
+local UI = loadstring(game:HttpGet("https://ai.zeinstore.xyz/prism.luau"))()
+Hub.UI = UI
 
--- ==========================================
--- 1. สร้าง UI พับได้ + ลากย้ายได้
--- ==========================================
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "CompactESP_UI"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.IgnoreGuiInset = true -- สำคัญมาก! ให้พิกัดตรงกับ ViewportPoint
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ScreenGui.Parent = PlayerGui
-
-local ESPContainer = Instance.new("Folder")
-ESPContainer.Name = "ESP_Drawings"
-ESPContainer.Parent = ScreenGui
-
-local MainFrame = Instance.new("Frame")
-MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, 180, 0, 175)
-MainFrame.Position = UDim2.new(0, 20, 0, 100)
-MainFrame.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
-MainFrame.BorderSizePixel = 0
-MainFrame.ClipsDescendants = true
-MainFrame.Parent = ScreenGui
-
-local UICorner = Instance.new("UICorner")
-UICorner.CornerRadius = UDim.new(0, 8)
-UICorner.Parent = MainFrame
-
-local UIStroke = Instance.new("UIStroke")
-UIStroke.Color = Color3.fromRGB(55, 55, 65)
-UIStroke.Thickness = 1
-UIStroke.Parent = MainFrame
-
-local TopBar = Instance.new("Frame")
-TopBar.Name = "TopBar"
-TopBar.Size = UDim2.new(1, 0, 0, 32)
-TopBar.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
-TopBar.BorderSizePixel = 0
-TopBar.Parent = MainFrame
-
-local TopCorner = Instance.new("UICorner")
-TopCorner.CornerRadius = UDim.new(0, 8)
-TopCorner.Parent = TopBar
-
-local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -36, 1, 0)
-Title.Position = UDim2.new(0, 10, 0, 0)
-Title.BackgroundTransparency = 1
-Title.Text = "ESP Panel"
-Title.TextColor3 = Color3.fromRGB(240, 240, 240)
-Title.TextSize = 13
-Title.Font = Enum.Font.GothamBold
-Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.Parent = TopBar
-
-local ToggleCollapseBtn = Instance.new("TextButton")
-ToggleCollapseBtn.Size = UDim2.new(0, 28, 0, 28)
-ToggleCollapseBtn.Position = UDim2.new(1, -30, 0, 2)
-ToggleCollapseBtn.BackgroundTransparency = 1
-ToggleCollapseBtn.Text = "-"
-ToggleCollapseBtn.TextColor3 = Color3.fromRGB(200, 200, 200)
-ToggleCollapseBtn.TextSize = 18
-ToggleCollapseBtn.Font = Enum.Font.GothamBold
-ToggleCollapseBtn.Parent = TopBar
-
-local ContentFrame = Instance.new("Frame")
-ContentFrame.Name = "Content"
-ContentFrame.Size = UDim2.new(1, 0, 1, -32)
-ContentFrame.Position = UDim2.new(0, 0, 0, 32)
-ContentFrame.BackgroundTransparency = 1
-ContentFrame.Parent = MainFrame
-
-local ListLayout = Instance.new("UIListLayout")
-ListLayout.Padding = UDim.new(0, 6)
-ListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
-ListLayout.Parent = ContentFrame
-
-local UIPadding = Instance.new("UIPadding")
-UIPadding.PaddingTop = UDim.new(0, 8)
-UIPadding.Parent = ContentFrame
-
-local function CreateToggle(name, defaultVal, callback)
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, -16, 0, 28)
-	btn.BackgroundColor3 = defaultVal and Color3.fromRGB(46, 125, 70) or Color3.fromRGB(45, 45, 52)
-	btn.BorderSizePixel = 0
-	btn.Text = name .. ": " .. (defaultVal and "ON" or "OFF")
-	btn.TextColor3 = Color3.fromRGB(240, 240, 240)
-	btn.TextSize = 12
-	btn.Font = Enum.Font.GothamMedium
-	btn.Parent = ContentFrame
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 6)
-	corner.Parent = btn
-
-	local state = defaultVal
-	btn.MouseButton1Click:Connect(function()
-		state = not state
-		btn.Text = name .. ": " .. (state and "ON" or "OFF")
-		btn.BackgroundColor3 = state and Color3.fromRGB(46, 125, 70) or Color3.fromRGB(45, 45, 52)
-		callback(state)
+-- ================= ESP CONTAINER (NO EXTRA PANEL UI) =================
+local function getGuiParent()
+	local ok, uiParent = pcall(function()
+		return (gethui and gethui()) or game:GetService("CoreGui")
 	end)
+	if ok and uiParent then
+		return uiParent
+	end
+	return LP:WaitForChild("PlayerGui")
 end
 
-CreateToggle("Master ESP", Config.Enabled, function(v) Config.Enabled = v end)
-CreateToggle("Box (กรอบ)", Config.ShowBox, function(v) Config.ShowBox = v end)
-CreateToggle("Health (เลือด)", Config.ShowHealth, function(v) Config.ShowHealth = v end)
-CreateToggle("Distance (ระยะ)", Config.ShowDistance, function(v) Config.ShowDistance = v end)
+local ESPGui = Instance.new("ScreenGui")
+ESPGui.Name = "WZ_ESP_" .. tostring(math.random(100000, 999999))
+ESPGui.ResetOnSpawn = false
+ESPGui.IgnoreGuiInset = true
+ESPGui.DisplayOrder = 500
+ESPGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ESPGui.Parent = getGuiParent()
+if syn and syn.protect_gui then pcall(syn.protect_gui, ESPGui) end
+if protectgui then pcall(protectgui, ESPGui) end
 
-local isCollapsed = false
-ToggleCollapseBtn.MouseButton1Click:Connect(function()
-	isCollapsed = not isCollapsed
-	if isCollapsed then
-		MainFrame.Size = UDim2.new(0, 180, 0, 32)
-		ContentFrame.Visible = false
-		ToggleCollapseBtn.Text = "+"
-	else
-		MainFrame.Size = UDim2.new(0, 180, 0, 175)
-		ContentFrame.Visible = true
-		ToggleCollapseBtn.Text = "-"
+-- ================= FULL STOP (PANIC) =================
+function Hub.Stop()
+	if not Hub.Running then return end
+	Hub.Running = false
+	for _, c in ipairs(Hub.Conns) do pcall(function() c:Disconnect() end) end
+	Hub.Conns = {}
+	for _, fn in ipairs(Hub.Restore) do pcall(fn) end
+	Hub.Restore = {}
+	if Hub.OrigNamecall then
+		pcall(function() hookmetamethod(game, "__namecall", Hub.OrigNamecall) end)
+		Hub.OrigNamecall = nil
 	end
-end)
+	for _, d in pairs(Hub.ESP) do
+		if d.Holder then pcall(function() d.Holder:Destroy() end) end
+	end
+	Hub.ESP = {}
+	pcall(function() ESPGui:Destroy() end)
+	Hub.Hooked = {}
+	pcall(function() UI:Destroy() end)
+	getgenv().WZHub = nil
+	print("[2K] ปิดสคริปต์ทั้งหมดแล้ว (hooks/ESP/GUI คืนค่าครบ)")
+end
 
-local dragging = false
-local dragInput, dragStart, startPos
-
-TopBar.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		dragging = true
-		dragStart = input.Position
-		startPos = MainFrame.Position
-
-		input.Changed:Connect(function()
-			if input.UserInputState == Enum.UserInputState.End then
-				dragging = false
+-- ================= ANTI-INSPECT =================
+local oldNamecall
+oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+	local method = getnamecallmethod()
+	if not checkcaller() then
+		local ok, isInst = pcall(function() return typeof(self) == "Instance" end)
+		if ok and isInst then
+			if method == "FireServer" and self.Name == "AcReport" and F.AntiReport then
+				return nil
 			end
-		end)
+			if method == "Kick" and self == LP and F.AntiKick then
+				return nil
+			end
+		end
 	end
+	return oldNamecall(self, ...)
 end)
+Hub.OrigNamecall = oldNamecall
 
-TopBar.InputChanged:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-		dragInput = input
+local function protectUI()
+	local root = (gethui and gethui()) or game:GetService("CoreGui")
+	local best, bestN = nil, 0
+	for _, c in ipairs(root:GetChildren()) do
+		if c:IsA("ScreenGui") and c ~= ESPGui then
+			local n = #c:GetDescendants()
+			if n > bestN then bestN, best = n, c end
+		end
 	end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
-	if input == dragInput and dragging then
-		local delta = input.Position - dragStart
-		MainFrame.Position = UDim2.new(
-			startPos.X.Scale,
-			startPos.X.Offset + delta.X,
-			startPos.Y.Scale,
-			startPos.Y.Offset + delta.Y
-		)
+	if best then
+		Hub.Gui = best
+		best.Name = "WZ" .. tostring(math.random(100000, 999999))
+		best.ResetOnSpawn = false
+		best.DisplayOrder = 999
+		if syn and syn.protect_gui then pcall(syn.protect_gui, best) end
+		if protectgui then pcall(protectgui, best) end
+		return true
 	end
-end)
+	return false
+end
 
--- ==========================================
--- 2. ฟังก์ชันคำนวณกรอบ 2D จาก Bounding Box ของตัวละคร
--- ==========================================
-local function GetCharacterScreenBox(character)
-	local cf, size = character:GetBoundingBox()
+-- ================= ADMIN DETECT =================
+local adminLabel
+local function scanAdmins()
+	local found = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and (p:GetAttribute("IsAdmin") == true or p:GetAttribute("IsDev") == true) then
+			table.insert(found, p.Name)
+			if not Hub.Admins[p.Name] then
+				Hub.Admins[p.Name] = true
+				if F.AdminAlert then
+					pcall(function()
+						UI:Notify({Title = "ตรวจพบแอดมิน!", Text = p.Name .. " อยู่ในเซิร์ฟเวอร์", Duration = 6})
+					end)
+				end
+			end
+		end
+	end
+	for name in pairs(Hub.Admins) do
+		local still = false
+		for _, n in ipairs(found) do if n == name then still = true end end
+		if not still then Hub.Admins[name] = nil end
+	end
+	if adminLabel then
+		local txt = #found > 0 and table.concat(found, ", ") or "ไม่มี"
+		pcall(function() adminLabel:Set("แอดมินในเซิร์ฟ: " .. txt) end)
+	end
+end
+
+-- ================= ESP (BOUNDING BOX + GUI) =================
+local COL_PLAYER = Color3.fromRGB(0, 200, 255)
+local COL_ZOMBIE = Color3.fromRGB(255, 170, 0)
+local COL_BOSS   = Color3.fromRGB(255, 70, 70)
+local COL_ADMIN  = Color3.fromRGB(255, 0, 60)
+
+local function getDraw(model)
+	local d = Hub.ESP[model]
+	if d then return d end
+
+	local holder = Instance.new("Frame")
+	holder.Name = "ESP_" .. tostring(model:GetDebugId())
+	holder.BackgroundTransparency = 1
+	holder.BorderSizePixel = 0
+	holder.Visible = false
+	holder.Parent = ESPGui
+
+	local box = Instance.new("Frame")
+	box.Name = "Box"
+	box.Size = UDim2.new(1, 0, 1, 0)
+	box.BackgroundTransparency = 1
+	box.BorderSizePixel = 0
+	box.Parent = holder
+
+	local boxStroke = Instance.new("UIStroke")
+	boxStroke.Thickness = 1.5
+	boxStroke.Parent = box
+
+	local hpBg = Instance.new("Frame")
+	hpBg.Name = "HealthBg"
+	hpBg.Size = UDim2.new(0, 4, 1, 0)
+	hpBg.Position = UDim2.new(0, -7, 0, 0)
+	hpBg.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+	hpBg.BorderSizePixel = 0
+	hpBg.Parent = holder
+
+	local hp = Instance.new("Frame")
+	hp.Name = "HealthBar"
+	hp.AnchorPoint = Vector2.new(0, 1)
+	hp.Position = UDim2.new(0, 0, 1, 0)
+	hp.Size = UDim2.new(1, 0, 1, 0)
+	hp.BorderSizePixel = 0
+	hp.Parent = hpBg
+
+	local nameLbl = Instance.new("TextLabel")
+	nameLbl.Name = "NameLabel"
+	nameLbl.Size = UDim2.new(0, 160, 0, 16)
+	nameLbl.AnchorPoint = Vector2.new(0.5, 1)
+	nameLbl.Position = UDim2.new(0.5, 0, 0, -2)
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.TextStrokeTransparency = 0.2
+	nameLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	nameLbl.TextSize = 12
+	nameLbl.Font = Enum.Font.GothamBold
+	nameLbl.Parent = holder
+
+	local tagLbl = Instance.new("TextLabel")
+	tagLbl.Name = "TagLabel"
+	tagLbl.Size = UDim2.new(0, 120, 0, 16)
+	tagLbl.AnchorPoint = Vector2.new(0.5, 1)
+	tagLbl.Position = UDim2.new(0.5, 0, 0, -18)
+	tagLbl.BackgroundTransparency = 1
+	tagLbl.TextStrokeTransparency = 0.2
+	tagLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	tagLbl.TextSize = 12
+	tagLbl.Font = Enum.Font.GothamBold
+	tagLbl.Parent = holder
+
+	local distLbl = Instance.new("TextLabel")
+	distLbl.Name = "DistLabel"
+	distLbl.Size = UDim2.new(0, 120, 0, 16)
+	distLbl.AnchorPoint = Vector2.new(0.5, 0)
+	distLbl.Position = UDim2.new(0.5, 0, 1, 2)
+	distLbl.BackgroundTransparency = 1
+	distLbl.TextColor3 = Color3.fromRGB(225, 225, 225)
+	distLbl.TextStrokeTransparency = 0.2
+	distLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	distLbl.TextSize = 11
+	distLbl.Font = Enum.Font.GothamBold
+	distLbl.Parent = holder
+
+	d = {
+		Holder = holder,
+		Box = box,
+		BoxStroke = boxStroke,
+		HpBg = hpBg,
+		Hp = hp,
+		Name = nameLbl,
+		Tag = tagLbl,
+		Dist = distLbl,
+	}
+	Hub.ESP[model] = d
+	return d
+end
+
+local function hideDraw(d)
+	if d and d.Holder then
+		d.Holder.Visible = false
+	end
+end
+
+local function killDraw(model)
+	local d = Hub.ESP[model]
+	if d then
+		if d.Holder then pcall(function() d.Holder:Destroy() end) end
+		Hub.ESP[model] = nil
+	end
+end
+
+local function getCharacterScreenBox(model, camera)
+	local cf, size = model:GetBoundingBox()
 	local sx, sy, sz = size.X * 0.5, size.Y * 0.5, size.Z * 0.5
 
-	-- 8 มุมของกล่อง 3D ที่ครอบตัวละครจริง ๆ
 	local corners = {
 		cf * CFrame.new(-sx, -sy, -sz),
 		cf * CFrame.new(-sx, -sy,  sz),
@@ -203,8 +273,8 @@ local function GetCharacterScreenBox(character)
 	local maxX, maxY = -math.huge, -math.huge
 	local anyInFront = false
 
-	for _, cornerCF in ipairs(corners) do
-		local screenPos, inFront = Camera:WorldToViewportPoint(cornerCF.Position)
+	for i = 1, 8 do
+		local screenPos, inFront = camera:WorldToViewportPoint(corners[i].Position)
 		if inFront then
 			anyInFront = true
 		end
@@ -220,8 +290,6 @@ local function GetCharacterScreenBox(character)
 
 	local width = maxX - minX
 	local height = maxY - minY
-
-	-- กันกรณีกล่องเล็ก/เพี้ยนเกินไปเวลาอยู่ชิดกล้องมาก ๆ
 	if width < 4 or height < 6 or width > 2500 or height > 2500 then
 		return nil
 	end
@@ -229,139 +297,297 @@ local function GetCharacterScreenBox(character)
 	return minX, minY, width, height
 end
 
--- ==========================================
--- 3. สร้างและอัปเดต ESP
--- ==========================================
-local function CreateESPForPlayer(player)
-	if player == LocalPlayer or ESPObjects[player] then return end
+local seen = {}
+local cam, myPos, look, range2, maxT, drawn
 
-	local holder = Instance.new("Frame")
-	holder.Name = player.Name .. "_ESP"
-	holder.BackgroundTransparency = 1
-	holder.Visible = false
-	holder.Parent = ESPContainer
+local function drawTarget(model, hum, label, kind, isAdmin)
+	if drawn >= maxT then return end
+	if not model or not model:IsA("Model") then return end
 
-	local box = Instance.new("Frame")
-	box.Name = "Box"
-	box.Size = UDim2.new(1, 0, 1, 0)
-	box.BackgroundTransparency = 1
-	box.BorderSizePixel = 0
-	box.Parent = holder
+	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+	if not root then return end
 
-	local boxStroke = Instance.new("UIStroke")
-	boxStroke.Color = Config.BoxColor
-	boxStroke.Thickness = 1.5
-	boxStroke.Parent = box
+	local rp = root.Position
+	local off = rp - myPos
+	if off:Dot(look) <= 0 then return end
 
-	local healthBg = Instance.new("Frame")
-	healthBg.Name = "HealthBg"
-	healthBg.Size = UDim2.new(0, 4, 1, 0)
-	healthBg.Position = UDim2.new(0, -7, 0, 0)
-	healthBg.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-	healthBg.BorderSizePixel = 0
-	healthBg.Parent = holder
+	local d2 = off:Dot(off)
+	if d2 > range2 then return end
 
-	local healthBar = Instance.new("Frame")
-	healthBar.Name = "HealthBar"
-	healthBar.AnchorPoint = Vector2.new(0, 1)
-	healthBar.Position = UDim2.new(0, 0, 1, 0)
-	healthBar.Size = UDim2.new(1, 0, 1, 0)
-	healthBar.BackgroundColor3 = Color3.fromRGB(0, 255, 100)
-	healthBar.BorderSizePixel = 0
-	healthBar.Parent = healthBg
+	local minX, minY, w, h = getCharacterScreenBox(model, cam)
+	if not minX then return end
 
-	local distLabel = Instance.new("TextLabel")
-	distLabel.Name = "Distance"
-	distLabel.Size = UDim2.new(0, 100, 0, 16)
-	distLabel.AnchorPoint = Vector2.new(0.5, 0)
-	distLabel.Position = UDim2.new(0.5, 0, 1, 2)
-	distLabel.BackgroundTransparency = 1
-	distLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-	distLabel.TextStrokeTransparency = 0.2
-	distLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	distLabel.TextSize = 11
-	distLabel.Font = Enum.Font.GothamBold
-	distLabel.Parent = holder
+	local d = getDraw(model)
+	seen[model] = true
+	drawn = drawn + 1
 
-	ESPObjects[player] = {
-		Holder = holder,
-		Box = box,
-		BoxStroke = boxStroke,
-		HealthBg = healthBg,
-		HealthBar = healthBar,
-		DistLabel = distLabel,
-	}
-end
+	local col = COL_ZOMBIE
+	if kind == "player" then col = COL_PLAYER elseif kind == "boss" then col = COL_BOSS end
+	if isAdmin then col = COL_ADMIN end
 
-local function RemoveESPForPlayer(player)
-	local data = ESPObjects[player]
-	if data then
-		data.Holder:Destroy()
-		ESPObjects[player] = nil
+	d.Holder.Position = UDim2.new(0, minX, 0, minY)
+	d.Holder.Size = UDim2.new(0, w, 0, h)
+	d.Holder.Visible = true
+
+	d.Box.Visible = F.Box
+	if F.Box then
+		d.BoxStroke.Color = col
+	end
+
+	d.HpBg.Visible = F.Health
+	if F.Health then
+		local frac = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+		d.Hp.Size = UDim2.new(1, 0, frac, 0)
+		d.Hp.BackgroundColor3 = Color3.fromRGB(math.floor(255 * (1 - frac)), math.floor(255 * frac), 40)
+	end
+
+	d.Name.Visible = F.Name
+	if F.Name then
+		d.Name.Text = label
+		d.Name.TextColor3 = col
+	end
+
+	d.Dist.Visible = F.Distance
+	if F.Distance then
+		d.Dist.Text = string.format("%d m", math.floor(math.sqrt(d2)))
+	end
+
+	d.Tag.Visible = isAdmin
+	if isAdmin then
+		d.Tag.Text = "ADMIN"
+		d.Tag.TextColor3 = COL_ADMIN
+		d.Name.Position = UDim2.new(0.5, 0, 0, -18)
+		d.Tag.Position = UDim2.new(0.5, 0, 0, -34)
+	else
+		d.Name.Position = UDim2.new(0.5, 0, 0, -2)
 	end
 end
 
-for _, p in ipairs(Players:GetPlayers()) do
-	CreateESPForPlayer(p)
+-- cache ซอมบี้ (รีเฟรชทุก 0.5 วิ ไม่ต้องวนทุกเฟรม)
+local zCache = {}
+local function refreshZombies()
+	local list = {}
+	local zf = workspace:FindFirstChild("Zombies")
+	if zf then
+		for _, m in ipairs(zf:GetChildren()) do
+			local hum = m:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				list[#list + 1] = {m, hum}
+			end
+		end
+	end
+	zCache = list
 end
 
-Players.PlayerAdded:Connect(CreateESPForPlayer)
-Players.PlayerRemoving:Connect(RemoveESPForPlayer)
+local function updateESP()
+	cam = workspace.CurrentCamera
+	if not cam then return end
+	local camCF = cam.CFrame
+	myPos = camCF.Position
+	look = camCF.LookVector
+	range2 = F.Range * F.Range
+	maxT = F.LowPower and 40 or 80
+	drawn = 0
+	table.clear(seen)
 
-RunService.RenderStepped:Connect(function()
-	Camera = Workspace.CurrentCamera
-	if not Camera then return end
-
-	local myChar = LocalPlayer.Character
-	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-
-	for player, data in pairs(ESPObjects) do
-		local char = player.Character
-		local root = char and char:FindFirstChild("HumanoidRootPart")
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-
-		if not Config.Enabled or not root or not hum or hum.Health <= 0 then
-			data.Holder.Visible = false
-			continue
+	if F.Players then
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= LP then
+				local ch = p.Character
+				local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+				if ch and hum and hum.Health > 0 then
+					local isAdmin = (p:GetAttribute("IsAdmin") == true) or (p:GetAttribute("IsDev") == true)
+					drawTarget(ch, hum, p.DisplayName, "player", isAdmin)
+				end
+			end
 		end
+	end
 
-		if Config.TeamCheck and player.Team ~= nil and player.Team == LocalPlayer.Team then
-			data.Holder.Visible = false
-			continue
+	if F.Zombies then
+		for i = 1, #zCache do
+			local e = zCache[i]
+			local m, hum = e[1], e[2]
+			if m.Parent and hum.Health > 0 then
+				local boss = hum.MaxHealth > 500 or m:GetAttribute("SuperRig") == true
+				drawTarget(m, hum, m.Name, boss and "boss" or "zombie", false)
+			end
 		end
+	end
 
-		local dist = myRoot and (root.Position - myRoot.Position).Magnitude or 0
-		if dist > Config.MaxDistance then
-			data.Holder.Visible = false
-			continue
+	for model, d in pairs(Hub.ESP) do
+		if not seen[model] then
+			if model.Parent == nil then
+				killDraw(model)
+			else
+				hideDraw(d)
+			end
 		end
+	end
+end
 
-		local minX, minY, width, height = GetCharacterScreenBox(char)
-		if not minX then
-			data.Holder.Visible = false
-			continue
+local acc = 0
+Hub.Conns[#Hub.Conns + 1] = RunService.RenderStepped:Connect(function(dt)
+	if not F.ESP then
+		if next(Hub.ESP) then
+			for _, d in pairs(Hub.ESP) do
+				hideDraw(d)
+			end
 		end
+		return
+	end
+	acc = acc + dt
+	local interval = F.LowPower and (1 / 12) or (1 / math.max(F.FPS, 5))
+	if acc < interval then return end
+	acc = 0
+	pcall(updateESP)
+end)
 
-		data.Holder.Position = UDim2.new(0, minX, 0, minY)
-		data.Holder.Size = UDim2.new(0, width, 0, height)
-		data.Holder.Visible = true
-
-		data.Box.Visible = Config.ShowBox
-
-		data.HealthBg.Visible = Config.ShowHealth
-		if Config.ShowHealth then
-			local hpRatio = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
-			data.HealthBar.Size = UDim2.new(1, 0, hpRatio, 0)
-			data.HealthBar.BackgroundColor3 = Color3.fromRGB(
-				math.floor(255 * (1 - hpRatio)),
-				math.floor(255 * hpRatio),
-				50
-			)
+-- ================= COMBAT =================
+local function applyCombat()
+	local n = 0
+	for _, f in pairs(getgc(true)) do
+		if type(f) == "function" and not Hub.Hooked[f] then
+			local ok, nm = pcall(debug.info, f, "n")
+			if ok and nm then
+				if nm == "shotSpread" and F.NoSpread then
+					Hub.Hooked[f] = true
+					local orig
+					local ok2 = pcall(function() orig = hookfunction(f, function() return 0, false end) end)
+					if ok2 and orig then
+						table.insert(Hub.Restore, function() pcall(function() hookfunction(f, orig) end) end)
+					end
+					n = n + 1
+				elseif nm == "addRecoil" and F.NoRecoil then
+					Hub.Hooked[f] = true
+					local orig
+					local ok2 = pcall(function() orig = hookfunction(f, function() end) end)
+					if ok2 and orig then
+						table.insert(Hub.Restore, function() pcall(function() hookfunction(f, orig) end) end)
+					end
+					n = n + 1
+				end
+			end
 		end
+	end
+	return n
+end
 
-		data.DistLabel.Visible = Config.ShowDistance
-		if Config.ShowDistance then
-			data.DistLabel.Text = string.format("%dm", math.floor(dist))
+local function patchConfig()
+	local n = 0
+	for _, t in pairs(getgc(true)) do
+		if type(t) == "table" then
+			pcall(function()
+				if type(t.Spread) == "number" or type(t.Recoil) == "number" then
+					setreadonly(t, false)
+					if type(t.Spread) == "number" then t.Spread = 0 end
+					if type(t.Recoil) == "number" then t.Recoil = 0 end
+					n = n + 1
+				end
+			end)
 		end
+	end
+	return n
+end
+
+-- ================= LOOPS =================
+task.spawn(function()
+	while Hub.Running do
+		pcall(scanAdmins)
+		task.wait(3)
 	end
 end)
+
+task.spawn(function()
+	while Hub.Running do
+		if F.Zombies then pcall(refreshZombies) end
+		task.wait(0.5)
+	end
+end)
+
+local vu = game:GetService("VirtualUser")
+Hub.Conns[#Hub.Conns + 1] = LP.Idled:Connect(function()
+	if F.AntiAFK then
+		pcall(function()
+			vu:CaptureController()
+			vu:ClickButton2(Vector2.new())
+		end)
+	end
+end)
+
+-- ================= UI BUILD =================
+UI:SetTitle("2K | WarZ สยาม")
+
+local tabESP = UI:Tab("ESP")
+local s1 = tabESP:Section("ระยะ / เป้าหมาย")
+s1:Slider({Name = "ระยะมองเห็น", Min = 100, Max = 3000, Step = 50, Default = 1000, Suffix = "m", Callback = function(v) F.Range = v end})
+s1:Toggle({Name = "เปิด ESP", Default = true, Callback = function(v) F.ESP = v end})
+s1:Toggle({Name = "ผู้เล่น", Default = true, Callback = function(v) F.Players = v end})
+s1:Toggle({Name = "ซอมบี้ / บอส", Default = true, Callback = function(v) F.Zombies = v end})
+
+local s2 = tabESP:Section("การแสดงผล")
+s2:Toggle({Name = "กล่อง", Default = true, Callback = function(v) F.Box = v end})
+s2:Toggle({Name = "หลอดเลือด", Default = true, Callback = function(v) F.Health = v end})
+s2:Toggle({Name = "ชื่อ", Default = true, Callback = function(v) F.Name = v end})
+s2:Toggle({Name = "ระยะห่าง", Default = true, Callback = function(v) F.Distance = v end})
+s2:Toggle({Name = "แจ้งเตือนแอดมิน", Default = true, Callback = function(v) F.AdminAlert = v end})
+
+local s3 = tabESP:Section("ลดอาการหน่วง")
+s3:Slider({Name = "อัตราอัปเดต ESP (FPS)", Min = 10, Max = 60, Step = 5, Default = 30, Callback = function(v) F.FPS = v end})
+s3:Toggle({Name = "โหมดประหยัด (12 FPS / จำกัดเป้า 40)", Default = false, Callback = function(v)
+	F.LowPower = v
+	UI:Notify({Title = "โหมดประหยัด", Text = v and "เปิด - ลดภาระเครื่อง" or "ปิด - ลื่นเต็มที่", Duration = 3})
+end})
+s3:Button({Name = "ล้าง ESP ที่ค้าง", Callback = function()
+	local n = 0
+	for m, d in pairs(Hub.ESP) do
+		if d.Holder then pcall(function() d.Holder:Destroy() end) end
+		Hub.ESP[m] = nil
+		n = n + 1
+	end
+	UI:Notify({Title = "ล้างแล้ว", Text = n .. " เป้าหมาย", Duration = 3})
+end})
+
+local tabC = UI:Tab("COMBAT")
+local c1 = tabC:Section("กระสุน")
+c1:Toggle({Name = "กระสุนตรง (No Spread)", Default = false, Callback = function(v)
+	F.NoSpread = v
+	if v then local n = applyCombat(); UI:Notify({Title = "No Spread", Text = "ฮุกแล้ว " .. n .. " ฟังก์ชัน", Duration = 4}) end
+end})
+c1:Toggle({Name = "ลดแรงดีด (No Recoil)", Default = false, Callback = function(v)
+	F.NoRecoil = v
+	if v then local n = applyCombat(); UI:Notify({Title = "No Recoil", Text = "ฮุกแล้ว " .. n .. " ฟังก์ชัน", Duration = 4}) end
+end})
+c1:Button({Name = "แพทช์สเปรด/รีคอยล์ใน Config", Callback = function()
+	local n = patchConfig()
+	UI:Notify({Title = "แพทช์แล้ว", Text = n .. " ตาราง", Duration = 4})
+end})
+
+local tabM = UI:Tab("MISC")
+local m1 = tabM:Section("ปิดสคริปต์")
+m1:Button({Name = "ปิดสคริปต์ทั้งหมด (Panic)", Desc = "คืนฮุก + ลบ ESP + ปิด GUI ทั้งหมด", Callback = function()
+	pcall(function() Hub.Stop() end)
+end})
+m1:Keybind({Name = "ปุ่มลัดปิดสคริปต์", Default = Enum.KeyCode.RightShift, Callback = function()
+	pcall(function() Hub.Stop() end)
+end})
+
+local m2 = tabM:Section("ป้องกันการตรวจสอบ")
+m2:Toggle({Name = "บล็อก AcReport (กันแจ้งแอดมิน)", Default = true, Callback = function(v) F.AntiReport = v end})
+m2:Toggle({Name = "กันเตะ (Anti-Kick)", Default = true, Callback = function(v) F.AntiKick = v end})
+m2:Toggle({Name = "ซ่อน GUI", Default = false, Callback = function(v) if Hub.Gui then Hub.Gui.Enabled = not v end end})
+m2:Button({Name = "ย้าย GUI เข้า CoreGui + Protect", Callback = function()
+	local ok = protectUI()
+	UI:Notify({Title = "Anti-Inspect", Text = ok and "ซ่อน GUI เรียบร้อย" or "ไม่พบ GUI", Duration = 4})
+end})
+
+local m3 = tabM:Section("อื่นๆ")
+m3:Toggle({Name = "Anti-AFK", Default = true, Callback = function(v) F.AntiAFK = v end})
+adminLabel = m3:Label("แอดมินในเซิร์ฟ: กำลังสแกน...")
+
+UI:AddSettingsTab()
+UI:Toggle(true)
+protectUI()
+pcall(scanAdmins)
+pcall(refreshZombies)
+
+print("[2K] WarZ hub v1.2 ready | zombies: " .. #zCache)
