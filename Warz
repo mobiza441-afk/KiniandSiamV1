@@ -1,4 +1,4 @@
--- StarterPlayerScripts -> ESPController (LocalScript)
+-- StarterPlayerScripts -> ESPController (LocalScript) [Fixed Bounding Box & GuiInset]
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -9,18 +9,16 @@ local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- Config สถานะเริ่มต้น
 local Config = {
 	Enabled = true,
 	ShowBox = true,
 	ShowHealth = true,
 	ShowDistance = true,
-	TeamCheck = false, -- เปลี่ยนเป็น true ได้ถ้าไม่อยากให้ขึ้นกับทีมเดียวกัน
-	MaxDistance = 1000, -- ระยะสูงสุดที่จะแสดง (studs)
+	TeamCheck = false,
+	MaxDistance = 1000,
 	BoxColor = Color3.fromRGB(255, 65, 65),
 }
 
--- เก็บ Object ESP ของผู้เล่นแต่ละคน
 local ESPObjects = {}
 
 -- ==========================================
@@ -29,10 +27,10 @@ local ESPObjects = {}
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "CompactESP_UI"
 ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true -- สำคัญมาก! ให้พิกัดตรงกับ ViewportPoint
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = PlayerGui
 
--- โฟลเดอร์เก็บเส้น/กรอบ ESP (อยู่ด้านหลังเมนู UI)
 local ESPContainer = Instance.new("Folder")
 ESPContainer.Name = "ESP_Drawings"
 ESPContainer.Parent = ScreenGui
@@ -55,7 +53,6 @@ UIStroke.Color = Color3.fromRGB(55, 55, 65)
 UIStroke.Thickness = 1
 UIStroke.Parent = MainFrame
 
--- แถบหัวข้อ (ใช้ลากย้าย)
 local TopBar = Instance.new("Frame")
 TopBar.Name = "TopBar"
 TopBar.Size = UDim2.new(1, 0, 0, 32)
@@ -88,7 +85,6 @@ ToggleCollapseBtn.TextSize = 18
 ToggleCollapseBtn.Font = Enum.Font.GothamBold
 ToggleCollapseBtn.Parent = TopBar
 
--- พื้นที่ปุ่มฟังก์ชัน
 local ContentFrame = Instance.new("Frame")
 ContentFrame.Name = "Content"
 ContentFrame.Size = UDim2.new(1, 0, 1, -32)
@@ -106,7 +102,6 @@ local UIPadding = Instance.new("UIPadding")
 UIPadding.PaddingTop = UDim.new(0, 8)
 UIPadding.Parent = ContentFrame
 
--- ฟังก์ชันสร้างปุ่มเปิด/ปิด
 local function CreateToggle(name, defaultVal, callback)
 	local btn = Instance.new("TextButton")
 	btn.Size = UDim2.new(1, -16, 0, 28)
@@ -136,7 +131,6 @@ CreateToggle("Box (กรอบ)", Config.ShowBox, function(v) Config.ShowBox = 
 CreateToggle("Health (เลือด)", Config.ShowHealth, function(v) Config.ShowHealth = v end)
 CreateToggle("Distance (ระยะ)", Config.ShowDistance, function(v) Config.ShowDistance = v end)
 
--- ระบบพับเก็บ UI
 local isCollapsed = false
 ToggleCollapseBtn.MouseButton1Click:Connect(function()
 	isCollapsed = not isCollapsed
@@ -151,7 +145,6 @@ ToggleCollapseBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
--- ระบบลากย้าย UI (รองรับเมาส์และทัชสกรีน)
 local dragging = false
 local dragInput, dragStart, startPos
 
@@ -188,7 +181,56 @@ UserInputService.InputChanged:Connect(function(input)
 end)
 
 -- ==========================================
--- 2. ระบบสร้างและอัปเดต ESP
+-- 2. ฟังก์ชันคำนวณกรอบ 2D จาก Bounding Box ของตัวละคร
+-- ==========================================
+local function GetCharacterScreenBox(character)
+	local cf, size = character:GetBoundingBox()
+	local sx, sy, sz = size.X * 0.5, size.Y * 0.5, size.Z * 0.5
+
+	-- 8 มุมของกล่อง 3D ที่ครอบตัวละครจริง ๆ
+	local corners = {
+		cf * CFrame.new(-sx, -sy, -sz),
+		cf * CFrame.new(-sx, -sy,  sz),
+		cf * CFrame.new(-sx,  sy, -sz),
+		cf * CFrame.new(-sx,  sy,  sz),
+		cf * CFrame.new( sx, -sy, -sz),
+		cf * CFrame.new( sx, -sy,  sz),
+		cf * CFrame.new( sx,  sy, -sz),
+		cf * CFrame.new( sx,  sy,  sz),
+	}
+
+	local minX, minY = math.huge, math.huge
+	local maxX, maxY = -math.huge, -math.huge
+	local anyInFront = false
+
+	for _, cornerCF in ipairs(corners) do
+		local screenPos, inFront = Camera:WorldToViewportPoint(cornerCF.Position)
+		if inFront then
+			anyInFront = true
+		end
+		if screenPos.X < minX then minX = screenPos.X end
+		if screenPos.Y < minY then minY = screenPos.Y end
+		if screenPos.X > maxX then maxX = screenPos.X end
+		if screenPos.Y > maxY then maxY = screenPos.Y end
+	end
+
+	if not anyInFront then
+		return nil
+	end
+
+	local width = maxX - minX
+	local height = maxY - minY
+
+	-- กันกรณีกล่องเล็ก/เพี้ยนเกินไปเวลาอยู่ชิดกล้องมาก ๆ
+	if width < 4 or height < 6 or width > 2500 or height > 2500 then
+		return nil
+	end
+
+	return minX, minY, width, height
+end
+
+-- ==========================================
+-- 3. สร้างและอัปเดต ESP
 -- ==========================================
 local function CreateESPForPlayer(player)
 	if player == LocalPlayer or ESPObjects[player] then return end
@@ -199,7 +241,6 @@ local function CreateESPForPlayer(player)
 	holder.Visible = false
 	holder.Parent = ESPContainer
 
-	-- กรอบสี่เหลี่ยม (Box)
 	local box = Instance.new("Frame")
 	box.Name = "Box"
 	box.Size = UDim2.new(1, 0, 1, 0)
@@ -212,7 +253,6 @@ local function CreateESPForPlayer(player)
 	boxStroke.Thickness = 1.5
 	boxStroke.Parent = box
 
-	-- กรอบหลอดเลือด (พื้นหลังดำ)
 	local healthBg = Instance.new("Frame")
 	healthBg.Name = "HealthBg"
 	healthBg.Size = UDim2.new(0, 4, 1, 0)
@@ -221,7 +261,6 @@ local function CreateESPForPlayer(player)
 	healthBg.BorderSizePixel = 0
 	healthBg.Parent = holder
 
-	-- ตัวหลอดเลือดที่ขยับขึ้นลง
 	local healthBar = Instance.new("Frame")
 	healthBar.Name = "HealthBar"
 	healthBar.AnchorPoint = Vector2.new(0, 1)
@@ -231,7 +270,6 @@ local function CreateESPForPlayer(player)
 	healthBar.BorderSizePixel = 0
 	healthBar.Parent = healthBg
 
-	-- ข้อความบอกระยะห่าง
 	local distLabel = Instance.new("TextLabel")
 	distLabel.Name = "Distance"
 	distLabel.Size = UDim2.new(0, 100, 0, 16)
@@ -270,8 +308,10 @@ end
 Players.PlayerAdded:Connect(CreateESPForPlayer)
 Players.PlayerRemoving:Connect(RemoveESPForPlayer)
 
--- อัปเดตตำแหน่งทุกเฟรม
 RunService.RenderStepped:Connect(function()
+	Camera = Workspace.CurrentCamera
+	if not Camera then return end
+
 	local myChar = LocalPlayer.Character
 	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
 
@@ -280,49 +320,34 @@ RunService.RenderStepped:Connect(function()
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 
-		-- ซ่อนถ้าปิด Master ESP, ไม่มีตัวละคร, หรือตายแล้ว
 		if not Config.Enabled or not root or not hum or hum.Health <= 0 then
 			data.Holder.Visible = false
 			continue
 		end
 
-		-- เช็กทีม (ถ้าเปิดไว้)
 		if Config.TeamCheck and player.Team ~= nil and player.Team == LocalPlayer.Team then
 			data.Holder.Visible = false
 			continue
 		end
 
-		-- คำนวณระยะห่าง
 		local dist = myRoot and (root.Position - myRoot.Position).Magnitude or 0
 		if dist > Config.MaxDistance then
 			data.Holder.Visible = false
 			continue
 		end
 
-		-- แปลงพิกัดหัวและเท้าจาก 3D เป็น 2D บนหน้าจอ
-		local headPos = root.Position + Vector3.new(0, 3, 0)
-		local legPos = root.Position - Vector3.new(0, 3.2, 0)
-
-		local rootScreen, onScreen = Camera:WorldToViewportPoint(root.Position)
-		if not onScreen then
+		local minX, minY, width, height = GetCharacterScreenBox(char)
+		if not minX then
 			data.Holder.Visible = false
 			continue
 		end
 
-		local headScreen = Camera:WorldToViewportPoint(headPos)
-		local legScreen = Camera:WorldToViewportPoint(legPos)
-
-		local height = math.abs(legScreen.Y - headScreen.Y)
-		local width = height * 0.55
-
+		data.Holder.Position = UDim2.new(0, minX, 0, minY)
 		data.Holder.Size = UDim2.new(0, width, 0, height)
-		data.Holder.Position = UDim2.new(0, rootScreen.X - (width / 2), 0, headScreen.Y)
 		data.Holder.Visible = true
 
-		-- อัปเดตกรอบ
 		data.Box.Visible = Config.ShowBox
 
-		-- อัปเดตหลอดเลือด + ไล่สี เขียว -> เหลือง -> แดง
 		data.HealthBg.Visible = Config.ShowHealth
 		if Config.ShowHealth then
 			local hpRatio = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
@@ -334,7 +359,6 @@ RunService.RenderStepped:Connect(function()
 			)
 		end
 
-		-- อัปเดตระยะห่าง
 		data.DistLabel.Visible = Config.ShowDistance
 		if Config.ShowDistance then
 			data.DistLabel.Text = string.format("%dm", math.floor(dist))
