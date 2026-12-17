@@ -1,5 +1,7 @@
 -- ============================================================
---  WarZ สยาม | 2K HUB v1.2 (BoundingBox ESP + Highlights ESP)
+--  WarZ สยาม | 2K HUB v1.2
+--  ESP กล่อง/เลือด/ระยะ/ชื่อ/Highlights + No Spread/Recoil + Admin Detect
+--  + ปิดสคริปต์ทั้งหมด (Panic)  + โหมดลดอาการหน่วง
 -- ============================================================
 if getgenv().WZHub then pcall(function() getgenv().WZHub.Stop() end) end
 
@@ -26,6 +28,8 @@ F.FPS = 30
 F.LowPower = false
 F.ESP = true
 F.Highlight = true
+F.HighlightFillTrans = 0.65
+F.HighlightOutlineTrans = 0.05
 F.Players = true
 F.Zombies = true
 F.Box = true
@@ -39,36 +43,33 @@ F.AntiAFK = true
 F.NoSpread = false
 F.NoRecoil = false
 
+-- สีเริ่มต้นของ ESP และ Highlights (ปรับได้ใน UI)
+F.Colors = {
+	Player = Color3.fromRGB(0, 200, 255),
+	Zombie = Color3.fromRGB(255, 170, 0),
+	Boss   = Color3.fromRGB(255, 70, 70),
+	Admin  = Color3.fromRGB(255, 0, 60),
+}
+
 -- ================= UI =================
 local UI = loadstring(game:HttpGet("https://ai.zeinstore.xyz/prism.luau"))()
 Hub.UI = UI
 
--- ================= ESP CONTAINER (NO EXTRA PANEL UI) =================
-local function getGuiParent()
-	local ok, uiParent = pcall(function()
+local function getSafeUiParent()
+	local ok, root = pcall(function()
 		return (gethui and gethui()) or game:GetService("CoreGui")
 	end)
-	if ok and uiParent then
-		return uiParent
+	if ok and root then
+		return root
 	end
 	return LP:WaitForChild("PlayerGui")
 end
 
-local ESPGui = Instance.new("ScreenGui")
-ESPGui.Name = "WZ_ESP_" .. tostring(math.random(100000, 999999))
-ESPGui.ResetOnSpawn = false
-ESPGui.IgnoreGuiInset = true
-ESPGui.DisplayOrder = 500
-ESPGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ESPGui.Parent = getGuiParent()
-if syn and syn.protect_gui then pcall(syn.protect_gui, ESPGui) end
-if protectgui then pcall(protectgui, ESPGui) end
-
 local HighlightFolder = Instance.new("Folder")
 HighlightFolder.Name = "WZ_Highlights_" .. tostring(math.random(100000, 999999))
-HighlightFolder.Parent = getGuiParent()
+HighlightFolder.Parent = getSafeUiParent()
 
--- ================= CLEANUP HELPERS =================
+-- ================= HIGHLIGHT HELPERS =================
 local function removeHighlight(model)
 	local hl = Hub.Highlights[model]
 	if hl then
@@ -81,6 +82,51 @@ local function clearAllHighlights()
 	for model in pairs(Hub.Highlights) do
 		removeHighlight(model)
 	end
+end
+
+local function setAllHighlightsEnabled(state)
+	for model, hl in pairs(Hub.Highlights) do
+		if hl and hl.Parent and model and model.Parent then
+			hl.Enabled = state
+		else
+			removeHighlight(model)
+		end
+	end
+end
+
+local function getHighlight(model)
+	local hl = Hub.Highlights[model]
+	if hl and hl.Parent then
+		return hl
+	end
+
+	hl = Instance.new("Highlight")
+	hl.Name = "WZ_HL_" .. tostring(model:GetDebugId())
+	hl.Adornee = model
+	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	hl.Enabled = false
+	hl.Parent = HighlightFolder
+
+	Hub.Highlights[model] = hl
+	return hl
+end
+
+local function syncHighlight(model, col, visible)
+	if not visible or not F.ESP or not F.Highlight then
+		local hl = Hub.Highlights[model]
+		if hl then hl.Enabled = false end
+		return
+	end
+
+	local hl = getHighlight(model)
+	if hl.Adornee ~= model then
+		hl.Adornee = model
+	end
+	hl.FillColor = col
+	hl.OutlineColor = col
+	hl.FillTransparency = F.LowPower and math.clamp(F.HighlightFillTrans + 0.15, 0, 1) or F.HighlightFillTrans
+	hl.OutlineTransparency = F.HighlightOutlineTrans
+	hl.Enabled = true
 end
 
 -- ================= FULL STOP (PANIC) =================
@@ -96,11 +142,10 @@ function Hub.Stop()
 		Hub.OrigNamecall = nil
 	end
 	for _, d in pairs(Hub.ESP) do
-		if d.Holder then pcall(function() d.Holder:Destroy() end) end
+		for _, v in pairs(d) do pcall(function() v:Remove() end) end
 	end
 	Hub.ESP = {}
 	clearAllHighlights()
-	pcall(function() ESPGui:Destroy() end)
 	pcall(function() HighlightFolder:Destroy() end)
 	Hub.Hooked = {}
 	pcall(function() UI:Destroy() end)
@@ -131,7 +176,7 @@ local function protectUI()
 	local root = (gethui and gethui()) or game:GetService("CoreGui")
 	local best, bestN = nil, 0
 	for _, c in ipairs(root:GetChildren()) do
-		if c:IsA("ScreenGui") and c ~= ESPGui then
+		if c:IsA("ScreenGui") then
 			local n = #c:GetDescendants()
 			if n > bestN then bestN, best = n, c end
 		end
@@ -176,196 +221,52 @@ local function scanAdmins()
 	end
 end
 
--- ================= ESP (BOUNDING BOX + GUI + HIGHLIGHTS) =================
-local COL_PLAYER = Color3.fromRGB(0, 200, 255)
-local COL_ZOMBIE = Color3.fromRGB(255, 170, 0)
-local COL_BOSS   = Color3.fromRGB(255, 70, 70)
-local COL_ADMIN  = Color3.fromRGB(255, 0, 60)
+-- ================= ESP =================
+local hasDrawing = (Drawing ~= nil)
+local FOOT_OFF = Vector3.new(0, 2.6, 0)
 
-local function getHighlight(model)
-	local hl = Hub.Highlights[model]
-	if hl and hl.Parent then
-		return hl
+local function resolveColor(kind, isAdmin)
+	if isAdmin then
+		return F.Colors.Admin
 	end
-
-	hl = Instance.new("Highlight")
-	hl.Name = "WZ_HL_" .. tostring(model:GetDebugId())
-	hl.Adornee = model
-	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-	hl.FillTransparency = 0.65
-	hl.OutlineTransparency = 0.05
-	hl.Enabled = false
-	hl.Parent = HighlightFolder
-
-	Hub.Highlights[model] = hl
-	return hl
-end
-
-local function updateHighlight(model, col, shouldShow)
-	if not shouldShow or not F.ESP or not F.Highlight then
-		local hl = Hub.Highlights[model]
-		if hl then
-			hl.Enabled = false
-		end
-		return
+	if kind == "player" then
+		return F.Colors.Player
+	elseif kind == "boss" then
+		return F.Colors.Boss
 	end
-
-	local hl = getHighlight(model)
-	if hl.Adornee ~= model then
-		hl.Adornee = model
-	end
-	hl.FillColor = col
-	hl.OutlineColor = col
-	hl.FillTransparency = F.LowPower and 0.8 or 0.65
-	hl.OutlineTransparency = 0.05
-	hl.Enabled = true
+	return F.Colors.Zombie
 end
 
 local function getDraw(model)
 	local d = Hub.ESP[model]
 	if d then return d end
-
-	local holder = Instance.new("Frame")
-	holder.Name = "ESP_" .. tostring(model:GetDebugId())
-	holder.BackgroundTransparency = 1
-	holder.BorderSizePixel = 0
-	holder.Visible = false
-	holder.Parent = ESPGui
-
-	local box = Instance.new("Frame")
-	box.Name = "Box"
-	box.Size = UDim2.new(1, 0, 1, 0)
-	box.BackgroundTransparency = 1
-	box.BorderSizePixel = 0
-	box.Parent = holder
-
-	local boxStroke = Instance.new("UIStroke")
-	boxStroke.Thickness = 1.5
-	boxStroke.Parent = box
-
-	local hpBg = Instance.new("Frame")
-	hpBg.Name = "HealthBg"
-	hpBg.Size = UDim2.new(0, 4, 1, 0)
-	hpBg.Position = UDim2.new(0, -7, 0, 0)
-	hpBg.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-	hpBg.BorderSizePixel = 0
-	hpBg.Parent = holder
-
-	local hp = Instance.new("Frame")
-	hp.Name = "HealthBar"
-	hp.AnchorPoint = Vector2.new(0, 1)
-	hp.Position = UDim2.new(0, 0, 1, 0)
-	hp.Size = UDim2.new(1, 0, 1, 0)
-	hp.BorderSizePixel = 0
-	hp.Parent = hpBg
-
-	local nameLbl = Instance.new("TextLabel")
-	nameLbl.Name = "NameLabel"
-	nameLbl.Size = UDim2.new(0, 160, 0, 16)
-	nameLbl.AnchorPoint = Vector2.new(0.5, 1)
-	nameLbl.Position = UDim2.new(0.5, 0, 0, -2)
-	nameLbl.BackgroundTransparency = 1
-	nameLbl.TextStrokeTransparency = 0.2
-	nameLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	nameLbl.TextSize = 12
-	nameLbl.Font = Enum.Font.GothamBold
-	nameLbl.Parent = holder
-
-	local tagLbl = Instance.new("TextLabel")
-	tagLbl.Name = "TagLabel"
-	tagLbl.Size = UDim2.new(0, 120, 0, 16)
-	tagLbl.AnchorPoint = Vector2.new(0.5, 1)
-	tagLbl.Position = UDim2.new(0.5, 0, 0, -18)
-	tagLbl.BackgroundTransparency = 1
-	tagLbl.TextStrokeTransparency = 0.2
-	tagLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	tagLbl.TextSize = 12
-	tagLbl.Font = Enum.Font.GothamBold
-	tagLbl.Parent = holder
-
-	local distLbl = Instance.new("TextLabel")
-	distLbl.Name = "DistLabel"
-	distLbl.Size = UDim2.new(0, 120, 0, 16)
-	distLbl.AnchorPoint = Vector2.new(0.5, 0)
-	distLbl.Position = UDim2.new(0.5, 0, 1, 2)
-	distLbl.BackgroundTransparency = 1
-	distLbl.TextColor3 = Color3.fromRGB(225, 225, 225)
-	distLbl.TextStrokeTransparency = 0.2
-	distLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	distLbl.TextSize = 11
-	distLbl.Font = Enum.Font.GothamBold
-	distLbl.Parent = holder
-
-	d = {
-		Holder = holder,
-		Box = box,
-		BoxStroke = boxStroke,
-		HpBg = hpBg,
-		Hp = hp,
-		Name = nameLbl,
-		Tag = tagLbl,
-		Dist = distLbl,
-	}
+	d = {}
+	if hasDrawing then
+		d.box = Drawing.new("Square"); d.box.Thickness = 1; d.box.Filled = false
+		d.hpBg = Drawing.new("Square"); d.hpBg.Filled = true; d.hpBg.Color = Color3.fromRGB(0, 0, 0)
+		d.hp = Drawing.new("Square"); d.hp.Filled = true
+		d.name = Drawing.new("Text"); d.name.Center = true; d.name.Outline = true; d.name.Size = 14; d.name.Font = 2
+		d.dist = Drawing.new("Text"); d.dist.Center = true; d.dist.Outline = true; d.dist.Size = 13; d.dist.Font = 2
+		d.tag = Drawing.new("Text"); d.tag.Center = true; d.tag.Outline = true; d.tag.Size = 14; d.tag.Font = 2
+	end
 	Hub.ESP[model] = d
 	return d
 end
 
 local function hideDraw(d)
-	if d and d.Holder then
-		d.Holder.Visible = false
+	if not d then return end
+	for _, v in pairs(d) do
+		pcall(function() v.Visible = false end)
 	end
 end
 
 local function killDraw(model)
 	local d = Hub.ESP[model]
 	if d then
-		if d.Holder then pcall(function() d.Holder:Destroy() end) end
+		for _, v in pairs(d) do pcall(function() v:Remove() end) end
 		Hub.ESP[model] = nil
 	end
 	removeHighlight(model)
-end
-
-local function getCharacterScreenBox(model, camera)
-	local cf, size = model:GetBoundingBox()
-	local sx, sy, sz = size.X * 0.5, size.Y * 0.5, size.Z * 0.5
-
-	local corners = {
-		cf * CFrame.new(-sx, -sy, -sz),
-		cf * CFrame.new(-sx, -sy,  sz),
-		cf * CFrame.new(-sx,  sy, -sz),
-		cf * CFrame.new(-sx,  sy,  sz),
-		cf * CFrame.new( sx, -sy, -sz),
-		cf * CFrame.new( sx, -sy,  sz),
-		cf * CFrame.new( sx,  sy, -sz),
-		cf * CFrame.new( sx,  sy,  sz),
-	}
-
-	local minX, minY = math.huge, math.huge
-	local maxX, maxY = -math.huge, -math.huge
-	local anyInFront = false
-
-	for i = 1, 8 do
-		local screenPos, inFront = camera:WorldToViewportPoint(corners[i].Position)
-		if inFront then
-			anyInFront = true
-		end
-		if screenPos.X < minX then minX = screenPos.X end
-		if screenPos.Y < minY then minY = screenPos.Y end
-		if screenPos.X > maxX then maxX = screenPos.X end
-		if screenPos.Y > maxY then maxY = screenPos.Y end
-	end
-
-	if not anyInFront then
-		return nil
-	end
-
-	local width = maxX - minX
-	local height = maxY - minY
-	if width < 4 or height < 6 or width > 2500 or height > 2500 then
-		return nil
-	end
-
-	return minX, minY, width, height
 end
 
 local seen = {}
@@ -373,75 +274,87 @@ local cam, myPos, look, range2, maxT, drawn
 
 local function drawTarget(model, hum, label, kind, isAdmin)
 	if drawn >= maxT then return end
-	if not model or not model:IsA("Model") then return end
-
 	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
 	if not root then return end
+	local head = model:FindFirstChild("Head")
+	if not head then return end
 
 	local rp = root.Position
 	local off = rp - myPos
 	local d2 = off:Dot(off)
 	if d2 > range2 then return end
 
-	local col = COL_ZOMBIE
-	if kind == "player" then col = COL_PLAYER elseif kind == "boss" then col = COL_BOSS end
-	if isAdmin then col = COL_ADMIN end
-
+	local col = resolveColor(kind, isAdmin)
 	seen[model] = true
 	drawn = drawn + 1
 
-	-- อัปเดต Highlights ได้แม้เป้าหมายจะอยู่หลังกำแพงหรืออยู่นอกมุมมองบางส่วน
-	updateHighlight(model, col, true)
+	-- Highlights มองทะลุกำแพงได้แม้เป้าหมายอยู่ด้านข้าง/หลังกล้องในระยะ
+	syncHighlight(model, col, true)
 
-	if off:Dot(look) <= 0 then
-		local d = Hub.ESP[model]
-		if d then hideDraw(d) end
-		return
-	end
-
-	local minX, minY, w, h = getCharacterScreenBox(model, cam)
-	if not minX then
-		local d = Hub.ESP[model]
-		if d then hideDraw(d) end
-		return
-	end
+	if not hasDrawing then return end
 
 	local d = getDraw(model)
-	d.Holder.Position = UDim2.new(0, minX, 0, minY)
-	d.Holder.Size = UDim2.new(0, w, 0, h)
-	d.Holder.Visible = true
-
-	d.Box.Visible = F.Box
-	if F.Box then
-		d.BoxStroke.Color = col
+	if off:Dot(look) <= 0 then
+		hideDraw(d)
+		return
 	end
 
-	d.HpBg.Visible = F.Health
+	local sp, onScreen = cam:WorldToViewportPoint(rp)
+	if not onScreen then
+		hideDraw(d)
+		return
+	end
+
+	local hpPos = cam:WorldToViewportPoint(head.Position)
+	local fpPos = cam:WorldToViewportPoint(rp - FOOT_OFF)
+	local h = math.abs(fpPos.Y - hpPos.Y)
+	if h < 8 then h = 8 end
+	local w = h * 0.55
+	if w < 6 then w = 6 end
+	local cx = sp.X
+	local topY = hpPos.Y
+
+	d.box.Visible = F.Box
+	if F.Box then
+		d.box.Color = col
+		d.box.Position = Vector2.new(cx - w / 2, topY)
+		d.box.Size = Vector2.new(w, h)
+	end
+
 	if F.Health then
 		local frac = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
-		d.Hp.Size = UDim2.new(1, 0, frac, 0)
-		d.Hp.BackgroundColor3 = Color3.fromRGB(math.floor(255 * (1 - frac)), math.floor(255 * frac), 40)
-	end
-
-	d.Name.Visible = F.Name
-	if F.Name then
-		d.Name.Text = label
-		d.Name.TextColor3 = col
-	end
-
-	d.Dist.Visible = F.Distance
-	if F.Distance then
-		d.Dist.Text = string.format("%d m", math.floor(math.sqrt(d2)))
-	end
-
-	d.Tag.Visible = isAdmin
-	if isAdmin then
-		d.Tag.Text = "ADMIN"
-		d.Tag.TextColor3 = COL_ADMIN
-		d.Name.Position = UDim2.new(0.5, 0, 0, -18)
-		d.Tag.Position = UDim2.new(0.5, 0, 0, -34)
+		local barH = h * frac
+		d.hpBg.Visible = true
+		d.hpBg.Position = Vector2.new(cx - w / 2 - 6, topY)
+		d.hpBg.Size = Vector2.new(3, h)
+		d.hp.Visible = true
+		d.hp.Color = Color3.fromRGB(math.floor(255 * (1 - frac)), math.floor(255 * frac), 40)
+		d.hp.Position = Vector2.new(cx - w / 2 - 6, topY + (h - barH))
+		d.hp.Size = Vector2.new(3, barH)
 	else
-		d.Name.Position = UDim2.new(0.5, 0, 0, -2)
+		d.hpBg.Visible = false
+		d.hp.Visible = false
+	end
+
+	d.name.Visible = F.Name
+	if F.Name then
+		d.name.Text = label
+		d.name.Color = col
+		d.name.Position = Vector2.new(cx, topY - 18)
+	end
+
+	d.dist.Visible = F.Distance
+	if F.Distance then
+		d.dist.Text = string.format("%d m", math.floor(math.sqrt(d2)))
+		d.dist.Color = Color3.fromRGB(225, 225, 225)
+		d.dist.Position = Vector2.new(cx, topY + h + 2)
+	end
+
+	d.tag.Visible = isAdmin
+	if isAdmin then
+		d.tag.Text = "ADMIN"
+		d.tag.Color = F.Colors.Admin
+		d.tag.Position = Vector2.new(cx, topY - 34)
 	end
 end
 
@@ -525,15 +438,11 @@ Hub.Conns[#Hub.Conns + 1] = RunService.RenderStepped:Connect(function(dt)
 				hideDraw(d)
 			end
 		end
-		for _, hl in pairs(Hub.Highlights) do
-			hl.Enabled = false
-		end
+		setAllHighlightsEnabled(false)
 		return
 	end
-	if not F.Highlight and next(Hub.Highlights) then
-		for _, hl in pairs(Hub.Highlights) do
-			hl.Enabled = false
-		end
+	if not F.Highlight then
+		setAllHighlightsEnabled(false)
 	end
 	acc = acc + dt
 	local interval = F.LowPower and (1 / 12) or (1 / math.max(F.FPS, 5))
@@ -617,6 +526,65 @@ end)
 -- ================= UI BUILD =================
 UI:SetTitle("2K | WarZ สยาม")
 
+local PRESET_COLORS = {
+	{Name = "ฟ้า (Cyan)", Color = Color3.fromRGB(0, 200, 255)},
+	{Name = "แดง (Red)", Color = Color3.fromRGB(255, 65, 65)},
+	{Name = "เขียว (Green)", Color = Color3.fromRGB(50, 255, 120)},
+	{Name = "ส้ม (Orange)", Color = Color3.fromRGB(255, 170, 0)},
+	{Name = "ม่วง (Purple)", Color = Color3.fromRGB(180, 85, 255)},
+	{Name = "ชมพู (Pink)", Color = Color3.fromRGB(255, 90, 185)},
+	{Name = "ขาว (White)", Color = Color3.fromRGB(245, 245, 245)},
+}
+
+local function addColorControl(section, titleText, flagKey)
+	local addedPicker = false
+	if type(section.Colorpicker) == "function" then
+		addedPicker = pcall(function()
+			section:Colorpicker({
+				Name = titleText,
+				Default = F.Colors[flagKey],
+				Callback = function(col)
+					if typeof(col) == "Color3" then
+						F.Colors[flagKey] = col
+					end
+				end,
+			})
+		end)
+	elseif type(section.ColorPicker) == "function" then
+		addedPicker = pcall(function()
+			section:ColorPicker({
+				Name = titleText,
+				Default = F.Colors[flagKey],
+				Callback = function(col)
+					if typeof(col) == "Color3" then
+						F.Colors[flagKey] = col
+					end
+				end,
+			})
+		end)
+	end
+
+	-- สำรองกรณี UI lib ไม่มี Colorpicker ให้กดเปลี่ยนสีวนได้ทันที
+	if not addedPicker and type(section.Button) == "function" then
+		local idx = 1
+		pcall(function()
+			section:Button({
+				Name = titleText .. " (กดเปลี่ยนสี)",
+				Callback = function()
+					idx = (idx % #PRESET_COLORS) + 1
+					local chosen = PRESET_COLORS[idx]
+					F.Colors[flagKey] = chosen.Color
+					UI:Notify({
+						Title = titleText,
+						Text = "เปลี่ยนเป็นสี: " .. chosen.Name,
+						Duration = 2.5,
+					})
+				end,
+			})
+		end)
+	end
+end
+
 local tabESP = UI:Tab("ESP")
 local s1 = tabESP:Section("ระยะ / เป้าหมาย")
 s1:Slider({Name = "ระยะมองเห็น", Min = 100, Max = 3000, Step = 50, Default = 1000, Suffix = "m", Callback = function(v) F.Range = v end})
@@ -629,9 +597,7 @@ s2:Toggle({Name = "กล่อง", Default = true, Callback = function(v) F.Bo
 s2:Toggle({Name = "ไฮไลท์ตัวละคร (Highlights)", Default = true, Callback = function(v)
 	F.Highlight = v
 	if not v then
-		for _, hl in pairs(Hub.Highlights) do
-			hl.Enabled = false
-		end
+		setAllHighlightsEnabled(false)
 	end
 end})
 s2:Toggle({Name = "หลอดเลือด", Default = true, Callback = function(v) F.Health = v end})
@@ -639,16 +605,44 @@ s2:Toggle({Name = "ชื่อ", Default = true, Callback = function(v) F.Name 
 s2:Toggle({Name = "ระยะห่าง", Default = true, Callback = function(v) F.Distance = v end})
 s2:Toggle({Name = "แจ้งเตือนแอดมิน", Default = true, Callback = function(v) F.AdminAlert = v end})
 
+local sHL = tabESP:Section("ตั้งค่าสีและสไตล์ Highlights")
+sHL:Slider({
+	Name = "ความโปร่งใสพื้นไฮไลท์",
+	Min = 0,
+	Max = 100,
+	Step = 5,
+	Default = 65,
+	Suffix = "%",
+	Callback = function(v)
+		F.HighlightFillTrans = math.clamp(v / 100, 0, 1)
+	end,
+})
+sHL:Slider({
+	Name = "ความโปร่งใสขอบไฮไลท์",
+	Min = 0,
+	Max = 100,
+	Step = 5,
+	Default = 5,
+	Suffix = "%",
+	Callback = function(v)
+		F.HighlightOutlineTrans = math.clamp(v / 100, 0, 1)
+	end,
+})
+addColorControl(sHL, "สีผู้เล่น (Player)", "Player")
+addColorControl(sHL, "สีซอมบี้ (Zombie)", "Zombie")
+addColorControl(sHL, "สีบอส (Boss)", "Boss")
+addColorControl(sHL, "สีแอดมิน (Admin)", "Admin")
+
 local s3 = tabESP:Section("ลดอาการหน่วง")
 s3:Slider({Name = "อัตราอัปเดต ESP (FPS)", Min = 10, Max = 60, Step = 5, Default = 30, Callback = function(v) F.FPS = v end})
 s3:Toggle({Name = "โหมดประหยัด (12 FPS / จำกัดเป้า 40)", Default = false, Callback = function(v)
 	F.LowPower = v
 	UI:Notify({Title = "โหมดประหยัด", Text = v and "เปิด - ลดภาระเครื่อง" or "ปิด - ลื่นเต็มที่", Duration = 3})
 end})
-s3:Button({Name = "ล้าง ESP ที่ค้าง", Callback = function()
+s3:Button({Name = "ล้าง Drawing / Highlights ที่ค้าง", Callback = function()
 	local n = 0
 	for m, d in pairs(Hub.ESP) do
-		if d.Holder then pcall(function() d.Holder:Destroy() end) end
+		for _, v in pairs(d) do pcall(function() v:Remove() end) end
 		Hub.ESP[m] = nil
 		n = n + 1
 	end
@@ -699,4 +693,4 @@ protectUI()
 pcall(scanAdmins)
 pcall(refreshZombies)
 
-print("[2K] WarZ hub v1.2 ready | Highlights: ON | zombies: " .. #zCache)
+print("[2K] WarZ hub v1.2 ready | Highlights + Color Control ON | zombies: " .. #zCache)
