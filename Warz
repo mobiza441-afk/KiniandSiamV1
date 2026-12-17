@@ -1,5 +1,5 @@
 -- ============================================================
---  WarZ สยาม | 2K HUB v1.2 (Fixed BoundingBox ESP / No Extra UI)
+--  WarZ สยาม | 2K HUB v1.2 (BoundingBox ESP + Highlights ESP)
 -- ============================================================
 if getgenv().WZHub then pcall(function() getgenv().WZHub.Stop() end) end
 
@@ -8,7 +8,16 @@ local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local LP = Players.LocalPlayer
 
-local Hub = {Running = true, Flags = {}, Conns = {}, ESP = {}, Hooked = {}, Admins = {}, Restore = {}}
+local Hub = {
+	Running = true,
+	Flags = {},
+	Conns = {},
+	ESP = {},
+	Highlights = {},
+	Hooked = {},
+	Admins = {},
+	Restore = {},
+}
 getgenv().WZHub = Hub
 
 local F = Hub.Flags
@@ -16,6 +25,7 @@ F.Range = 1000
 F.FPS = 30
 F.LowPower = false
 F.ESP = true
+F.Highlight = true
 F.Players = true
 F.Zombies = true
 F.Box = true
@@ -54,6 +64,25 @@ ESPGui.Parent = getGuiParent()
 if syn and syn.protect_gui then pcall(syn.protect_gui, ESPGui) end
 if protectgui then pcall(protectgui, ESPGui) end
 
+local HighlightFolder = Instance.new("Folder")
+HighlightFolder.Name = "WZ_Highlights_" .. tostring(math.random(100000, 999999))
+HighlightFolder.Parent = getGuiParent()
+
+-- ================= CLEANUP HELPERS =================
+local function removeHighlight(model)
+	local hl = Hub.Highlights[model]
+	if hl then
+		pcall(function() hl:Destroy() end)
+		Hub.Highlights[model] = nil
+	end
+end
+
+local function clearAllHighlights()
+	for model in pairs(Hub.Highlights) do
+		removeHighlight(model)
+	end
+end
+
 -- ================= FULL STOP (PANIC) =================
 function Hub.Stop()
 	if not Hub.Running then return end
@@ -70,11 +99,13 @@ function Hub.Stop()
 		if d.Holder then pcall(function() d.Holder:Destroy() end) end
 	end
 	Hub.ESP = {}
+	clearAllHighlights()
 	pcall(function() ESPGui:Destroy() end)
+	pcall(function() HighlightFolder:Destroy() end)
 	Hub.Hooked = {}
 	pcall(function() UI:Destroy() end)
 	getgenv().WZHub = nil
-	print("[2K] ปิดสคริปต์ทั้งหมดแล้ว (hooks/ESP/GUI คืนค่าครบ)")
+	print("[2K] ปิดสคริปต์ทั้งหมดแล้ว (hooks/ESP/Highlights/GUI คืนค่าครบ)")
 end
 
 -- ================= ANTI-INSPECT =================
@@ -145,11 +176,50 @@ local function scanAdmins()
 	end
 end
 
--- ================= ESP (BOUNDING BOX + GUI) =================
+-- ================= ESP (BOUNDING BOX + GUI + HIGHLIGHTS) =================
 local COL_PLAYER = Color3.fromRGB(0, 200, 255)
 local COL_ZOMBIE = Color3.fromRGB(255, 170, 0)
 local COL_BOSS   = Color3.fromRGB(255, 70, 70)
 local COL_ADMIN  = Color3.fromRGB(255, 0, 60)
+
+local function getHighlight(model)
+	local hl = Hub.Highlights[model]
+	if hl and hl.Parent then
+		return hl
+	end
+
+	hl = Instance.new("Highlight")
+	hl.Name = "WZ_HL_" .. tostring(model:GetDebugId())
+	hl.Adornee = model
+	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	hl.FillTransparency = 0.65
+	hl.OutlineTransparency = 0.05
+	hl.Enabled = false
+	hl.Parent = HighlightFolder
+
+	Hub.Highlights[model] = hl
+	return hl
+end
+
+local function updateHighlight(model, col, shouldShow)
+	if not shouldShow or not F.ESP or not F.Highlight then
+		local hl = Hub.Highlights[model]
+		if hl then
+			hl.Enabled = false
+		end
+		return
+	end
+
+	local hl = getHighlight(model)
+	if hl.Adornee ~= model then
+		hl.Adornee = model
+	end
+	hl.FillColor = col
+	hl.OutlineColor = col
+	hl.FillTransparency = F.LowPower and 0.8 or 0.65
+	hl.OutlineTransparency = 0.05
+	hl.Enabled = true
+end
 
 local function getDraw(model)
 	local d = Hub.ESP[model]
@@ -252,6 +322,7 @@ local function killDraw(model)
 		if d.Holder then pcall(function() d.Holder:Destroy() end) end
 		Hub.ESP[model] = nil
 	end
+	removeHighlight(model)
 end
 
 local function getCharacterScreenBox(model, camera)
@@ -309,22 +380,33 @@ local function drawTarget(model, hum, label, kind, isAdmin)
 
 	local rp = root.Position
 	local off = rp - myPos
-	if off:Dot(look) <= 0 then return end
-
 	local d2 = off:Dot(off)
 	if d2 > range2 then return end
-
-	local minX, minY, w, h = getCharacterScreenBox(model, cam)
-	if not minX then return end
-
-	local d = getDraw(model)
-	seen[model] = true
-	drawn = drawn + 1
 
 	local col = COL_ZOMBIE
 	if kind == "player" then col = COL_PLAYER elseif kind == "boss" then col = COL_BOSS end
 	if isAdmin then col = COL_ADMIN end
 
+	seen[model] = true
+	drawn = drawn + 1
+
+	-- อัปเดต Highlights ได้แม้เป้าหมายจะอยู่หลังกำแพงหรืออยู่นอกมุมมองบางส่วน
+	updateHighlight(model, col, true)
+
+	if off:Dot(look) <= 0 then
+		local d = Hub.ESP[model]
+		if d then hideDraw(d) end
+		return
+	end
+
+	local minX, minY, w, h = getCharacterScreenBox(model, cam)
+	if not minX then
+		local d = Hub.ESP[model]
+		if d then hideDraw(d) end
+		return
+	end
+
+	local d = getDraw(model)
 	d.Holder.Position = UDim2.new(0, minX, 0, minY)
 	d.Holder.Size = UDim2.new(0, w, 0, h)
 	d.Holder.Visible = true
@@ -423,6 +505,16 @@ local function updateESP()
 			end
 		end
 	end
+
+	for model, hl in pairs(Hub.Highlights) do
+		if not seen[model] then
+			if model.Parent == nil then
+				removeHighlight(model)
+			else
+				hl.Enabled = false
+			end
+		end
+	end
 end
 
 local acc = 0
@@ -433,7 +525,15 @@ Hub.Conns[#Hub.Conns + 1] = RunService.RenderStepped:Connect(function(dt)
 				hideDraw(d)
 			end
 		end
+		for _, hl in pairs(Hub.Highlights) do
+			hl.Enabled = false
+		end
 		return
+	end
+	if not F.Highlight and next(Hub.Highlights) then
+		for _, hl in pairs(Hub.Highlights) do
+			hl.Enabled = false
+		end
 	end
 	acc = acc + dt
 	local interval = F.LowPower and (1 / 12) or (1 / math.max(F.FPS, 5))
@@ -526,6 +626,14 @@ s1:Toggle({Name = "ซอมบี้ / บอส", Default = true, Callback = f
 
 local s2 = tabESP:Section("การแสดงผล")
 s2:Toggle({Name = "กล่อง", Default = true, Callback = function(v) F.Box = v end})
+s2:Toggle({Name = "ไฮไลท์ตัวละคร (Highlights)", Default = true, Callback = function(v)
+	F.Highlight = v
+	if not v then
+		for _, hl in pairs(Hub.Highlights) do
+			hl.Enabled = false
+		end
+	end
+end})
 s2:Toggle({Name = "หลอดเลือด", Default = true, Callback = function(v) F.Health = v end})
 s2:Toggle({Name = "ชื่อ", Default = true, Callback = function(v) F.Name = v end})
 s2:Toggle({Name = "ระยะห่าง", Default = true, Callback = function(v) F.Distance = v end})
@@ -544,6 +652,7 @@ s3:Button({Name = "ล้าง ESP ที่ค้าง", Callback = function(
 		Hub.ESP[m] = nil
 		n = n + 1
 	end
+	clearAllHighlights()
 	UI:Notify({Title = "ล้างแล้ว", Text = n .. " เป้าหมาย", Duration = 3})
 end})
 
@@ -590,4 +699,4 @@ protectUI()
 pcall(scanAdmins)
 pcall(refreshZombies)
 
-print("[2K] WarZ hub v1.2 ready | zombies: " .. #zCache)
+print("[2K] WarZ hub v1.2 ready | Highlights: ON | zombies: " .. #zCache)
